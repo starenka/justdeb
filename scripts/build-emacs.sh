@@ -13,7 +13,7 @@ set -euo pipefail
 
 BASE_URL=https://ftp.gnu.org/gnu/emacs
 TRUNK_CONFIGURE_AC=https://raw.githubusercontent.com/emacs-mirror/emacs/master/configure.ac
-DEB_REVISION=2 # bump when packaging (not upstream) changes
+DEB_REVISION=3 # bump when packaging (not upstream) changes
 # Debian maintainer field; set MAINTAINER in the environment to override
 MAINTAINER=${MAINTAINER:-APT mirror <apt-mirror@localhost>}
 
@@ -123,7 +123,27 @@ EOF
       "$opt/share/applications/$d.desktop" > "$root/usr/share/applications/$d.desktop"
   done
   rm -rf "$opt/share/applications"
+  # Debian compat, standing in for emacs-common's site-start.el. The package registers as emacsen-common flavor
+  # "emacs-lucid" (see the maintainer scripts below), so add-on packages (dictionaries-common, elpa-*, ...) install
+  # their Lisp into /usr/share/emacs-lucid/site-lisp; those that just drop files into /usr/share/emacs/site-lisp
+  # (festival, figlet, ...) and the snippets in /etc/emacs/site-start.d are picked up too.
+  install -d "$opt/share/emacs/site-lisp"
+  cat > "$opt/share/emacs/site-lisp/site-start.el" <<'EOF'
+;;; site-start.el --- Debian add-on package integration  -*- lexical-binding: t -*-
+(defconst debian-emacs-flavor 'emacs-lucid "The emacsen-common flavor this Emacs is registered as.")
+(defvar flavor debian-emacs-flavor) ; read by some add-on snippets (latex-cjk)
+(when (file-exists-p "/usr/share/emacsen-common/debian-startup.el")
+  (load "/usr/share/emacsen-common/debian-startup" nil t)
+  ;; Debian policy: /usr/local/share/<flavor>/site-lisp, then /usr/share/<flavor>/site-lisp; add-ons are inserted after
+  ;; the /usr/local entry (this /opt build has none by default).
+  (push "/usr/local/share/emacs-lucid/site-lisp" load-path)
+  (debian-pkg-add-load-path-item "/usr/share/emacs/site-lisp")
+  (debian-pkg-add-load-path-item "/usr/share/emacs-lucid/site-lisp")
+  (apply #'debian-run-directories
+         (seq-filter #'file-directory-p '("/etc/emacs-lucid/site-start.d" "/etc/emacs/site-start.d"))))
+EOF
 fi
+stable_deps=; [[ $flavor == stable ]] && stable_deps=", emacsen-common (>= 3.0.0)"
 cat > "$root/DEBIAN/control" <<EOF
 Package: $name
 Version: $debver
@@ -132,7 +152,7 @@ Section: editors
 Priority: optional
 Maintainer: $MAINTAINER
 Installed-Size: $(du -sk "$root/opt" | cut -f1)
-Depends: $deps
+Depends: $deps${stable_deps}
 ${provides}
 Homepage: https://www.gnu.org/software/emacs/
 Description: $desc
@@ -157,6 +177,18 @@ if [ "\$1" = remove ] || [ "\$1" = deconfigure ]; then
   update-alternatives --remove emacs /opt/$name/bin/emacs
 fi
 EOF
+if [[ $flavor == stable ]]; then # register with emacsen-common so Debian add-on packages install for this flavor
+  cat > "$root/DEBIAN/preinst" <<EOF
+#!/bin/sh
+set -e
+if [ "\$1" = install ] || [ "\$1" = upgrade ]; then
+  /usr/lib/emacsen-common/emacs-install --preinst $name
+fi
+EOF
+  sed -i '/^fi$/i\  /usr/lib/emacsen-common/emacs-install --postinst '"$name" "$root/DEBIAN/postinst"
+  sed -i '/^fi$/i\  /usr/lib/emacsen-common/emacs-remove --prerm '"$name" "$root/DEBIAN/prerm"
+  chmod 755 "$root/DEBIAN/preinst"
+fi
 chmod 755 "$root/DEBIAN/postinst" "$root/DEBIAN/prerm"
 chmod -R go-w "$root" # the host umask may be group-writable; the deb must not be
 dpkg-deb --root-owner-group -Zxz --build "$root" "$out/${name}_${debver}_amd64.deb" >/dev/null
