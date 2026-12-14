@@ -12,7 +12,7 @@ set -euo pipefail
 BASE_URL=https://ftp.gnu.org/gnu/emacs
 TRUNK_REPO=https://github.com/emacs-mirror/emacs.git
 TRUNK_CONFIGURE_AC=https://raw.githubusercontent.com/emacs-mirror/emacs/master/configure.ac
-DEB_REVISION=1 # bump when packaging (not upstream) changes
+DEB_REVISION=2 # bump when packaging (not upstream) changes
 # Debian maintainer field; set MAINTAINER in the environment to override
 MAINTAINER=${MAINTAINER:-APT mirror <apt-mirror@localhost>}
 
@@ -80,7 +80,7 @@ if [[ $FLAVOR == stable ]]; then
   tar -xf "emacs-$upstream.tar.xz"
   src=/build/emacs-$upstream
   desc="GNU Emacs $upstream, upstream release built from source (Lucid toolkit)"
-  provides="Provides: emacsen"
+  provides=$'Provides: emacsen\nReplaces: emacs-common, emacs-gtk, emacs-nox'
 else
   git clone -q --depth 1 "$TRUNK_REPO" emacs-trunk
   src=/build/emacs-trunk
@@ -107,6 +107,50 @@ deps=$(cd /build/shl && dpkg-shlibdeps -O "${elfs[@]}" 2>/dev/null | sed 's/^shl
 
 mkdir -p "$root/DEBIAN" "$root/usr/bin"
 ln -s "/opt/$name/bin/emacs" "$root/usr/bin/$name"
+
+# Desktop integration, mimicking Debian's emacs-common/emacs-gtk: systemd user unit, launchers, icons, appstream data
+# live under /usr (real files, so dpkg's icon/desktop triggers see them). Only the stable flavor ships them: trunk
+# would collide with it (and with Debian's emacs-*) on the same paths.
+if [[ $FLAVOR == stable ]]; then
+  opt=$root/opt/$name
+  install -d "$root/usr/lib/systemd/user" "$root/usr/share/applications" "$root/usr/share/metainfo"
+  mv "$opt/lib/systemd/user/emacs.service" "$root/usr/lib/systemd/user/emacs.service"
+  rmdir -p --ignore-fail-on-non-empty "$opt/lib/systemd/user"
+  mv "$opt/share/icons" "$root/usr/share/icons"
+  mv "$opt/share/metainfo/emacs.metainfo.xml" "$root/usr/share/metainfo/"
+  rm -f "$root/usr/share/icons/hicolor/scalable/apps/emacs.ico" # Windows icon, not part of an icon theme
+  # upstream's emacsclient.desktop hardcodes $DISPLAY and /opt; use Debian's (always a new GUI frame, go via alternatives)
+  cat > "$root/usr/share/applications/emacsclient.desktop" <<'EOF'
+[Desktop Entry]
+Name=Emacs (Client)
+GenericName=Text Editor
+Comment=Edit text
+MimeType=text/english;text/plain;text/x-makefile;text/x-c++hdr;text/x-c++src;text/x-chdr;text/x-csrc;text/x-java;text/x-moc;text/x-pascal;text/x-tcl;text/x-tex;application/x-shellscript;text/x-c;text/x-c++;x-scheme-handler/org-protocol;
+Exec=/usr/bin/emacsclient --alternate-editor= --create-frame %F
+Icon=emacs
+Type=Application
+Terminal=false
+Categories=Development;TextEditor;
+StartupNotify=true
+StartupWMClass=Emacs
+Keywords=emacsclient;
+Actions=new-window;new-instance;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=/usr/bin/emacsclient --alternate-editor= --create-frame %F
+
+[Desktop Action new-instance]
+Name=New Instance
+Exec=emacs %F
+EOF
+  # the rest: upstream's files, with /opt paths pointed at the alternatives
+  for d in emacs emacs-mail emacsclient-mail; do
+    sed -e "s|/opt/$name/bin/emacsclient|/usr/bin/emacsclient|g" -e 's|^Exec=emacsclient |Exec=/usr/bin/emacsclient |' \
+      "$opt/share/applications/$d.desktop" > "$root/usr/share/applications/$d.desktop"
+  done
+  rm -rf "$opt/share/applications"
+fi
 cat > "$root/DEBIAN/control" <<EOF
 Package: $name
 Version: $DEBVER
@@ -122,6 +166,7 @@ Description: $desc
  Native-compiled (AOT), with tree-sitter, SQLite and dynamic modules.
  Installed under /opt/$name and registered with update-alternatives
  as emacs/emacsclient (priority $prio); also available as /usr/bin/$name.
+ The stable flavor also ships the systemd user unit, launchers and icons under /usr.
 EOF
 sed -i '/^$/d' "$root/DEBIAN/control" # drop the empty line left by an unused Provides
 cat > "$root/DEBIAN/postinst" <<EOF

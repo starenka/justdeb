@@ -18,7 +18,9 @@ docker run --rm --platform "linux/$arch" -v "$PWD/out:/debs:ro" "$image" bash -e
         "lazydocker --version" "lazyjira --version" "just --version" "ruff --version" "deno --version" "prek --version" "nicotine --version"
         "mitmproxy --version" "mitmdump --version" "mitmweb --version")
   if [ '"$arch"' = amd64 ]; then
-    cmds+=("emacs --version" "emacsclient --version" "emacs-lucid --version"           "emacs --batch --eval=(princ(native-comp-available-p))")
+    cmds+=("emacs --version" "emacsclient --version" "emacs-lucid --version"           "emacs --batch --eval=(princ(native-comp-available-p))"
+          "test -f /usr/lib/systemd/user/emacs.service" "test -f /usr/share/applications/emacsclient.desktop"
+          "test -f /usr/share/icons/hicolor/scalable/apps/emacs.svg")
   fi
   for cmd in "${cmds[@]}"; do
     if out=$($cmd 2>&1 | head -n1); then printf "ok    %-22s %s\n" "$cmd" "$out"
