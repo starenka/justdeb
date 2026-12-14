@@ -14,9 +14,13 @@ docker run --rm --platform "linux/$arch" -v "$PWD/out:/debs:ro" "$image" bash -e
   apt-get update -qq
   apt-get install -y -qq /debs/*_'"$arch"'.deb /debs/*_all.deb >/dev/null
   fail=0
-  for cmd in "uv --version" "uvx --version" "bun --version" "bunx --version" "lazygit --version" \
-             "lazydocker --version" "lazyjira --version" "just --version" "ruff --version" "deno --version" "prek --version" "nicotine --version" \
-             "mitmproxy --version" "mitmdump --version" "mitmweb --version"; do
+  cmds=("uv --version" "uvx --version" "bun --version" "bunx --version" "lazygit --version"
+        "lazydocker --version" "lazyjira --version" "just --version" "ruff --version" "deno --version" "prek --version" "nicotine --version"
+        "mitmproxy --version" "mitmdump --version" "mitmweb --version")
+  if [ '"$arch"' = amd64 ]; then
+    cmds+=("emacs --version" "emacsclient --version" "emacs-lucid --version"           "emacs --batch --eval=(princ(native-comp-available-p))")
+  fi
+  for cmd in "${cmds[@]}"; do
     if out=$($cmd 2>&1 | head -n1); then printf "ok    %-22s %s\n" "$cmd" "$out"
     else printf "FAIL  %-22s %s\n" "$cmd" "$out"; fail=1; fi
   done

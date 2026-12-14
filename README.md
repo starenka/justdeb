@@ -1,6 +1,6 @@
 # justdeb: upstream APT mirror
 
-Latest upstream `uv`, `bun`, `lazygit`, `lazydocker`, `lazyjira`, `just`, `mitmproxy`, `ruff`, `deno`, `prek`, `nicotine+` as `.deb` (amd64, arm64), rebuilt daily and served from GitHub Pages. Binaries are static, so any Debian release works (`nicotine` is upstream's own `arch: all` package and pulls GTK from Debian).
+Latest upstream `uv`, `bun`, `lazygit`, `lazydocker`, `lazyjira`, `just`, `mitmproxy`, `ruff`, `deno`, `prek`, `nicotine+` as `.deb` (amd64, arm64), plus GNU Emacs compiled from source (amd64 only), rebuilt daily and served from GitHub Pages. Binaries are static, so any Debian release works (`nicotine` is upstream's own `arch: all` package and pulls GTK from Debian).
 
 ## Setup (once)
 1. `gpg --quick-gen-key "APT mirror" default default never` (no passphrase)
@@ -13,17 +13,20 @@ Latest upstream `uv`, `bun`, `lazygit`, `lazydocker`, `lazyjira`, `just`, `mitmp
 sudo mkdir -p /etc/apt/keyrings
 curl -fsSL https://starenka.github.io/justdeb/key.gpg | sudo gpg --dearmor -o /etc/apt/keyrings/sta-justdeb.gpg
 echo "deb [signed-by=/etc/apt/keyrings/sta-justdeb.gpg] https://starenka.github.io/justdeb stable main" | sudo tee /etc/apt/sources.list.d/sta-justdeb.list
-sudo apt update && sudo apt install uv bun lazygit lazydocker lazyjira just mitmproxy ruff deno prek nicotine
+sudo apt update && sudo apt install uv bun lazygit lazydocker lazyjira just mitmproxy ruff deno prek nicotine emacs-lucid
 ```
 
 Pin the mirrored tools to this repo, so Debian's own (older, or higher-sorting) packages never replace them:
 ```
 sudo tee /etc/apt/preferences.d/sta-justdeb <<'EOF'
-Package: uv bun lazygit lazydocker lazyjira just ruff deno prek nicotine
+Package: uv bun lazygit lazydocker lazyjira just ruff deno prek nicotine emacs-lucid
 Pin: release o=sta-justdeb
 Pin-Priority: 900
 EOF
 ```
 Add `mitmproxy` to the `Package:` line if you want those pinned too.
+
+### Emacs
+`emacs-lucid` is the latest GNU Emacs release (Lucid toolkit, X11, native-compiled), built from the source tarball. It has the same name as Debian's package, so the pin above makes it win. It installs under `/opt/emacs-lucid` and registers `emacs`/`emacsclient` with `update-alternatives` (switch with `sudo update-alternatives --config emacs`). The binary is also on the path as `emacs-lucid`. Built on Debian testing, so they need testing (a library soname transition there means a rebuild; bump `DEB_REVISION` in the script). Compiled in CI by `scripts/build-emacs.sh`, which caches the debs per version. The script can also build a git-master snapshot (`just emacs trunk`, package `emacs-trunk`); that is not published.
 
 Only the latest version of each tool is kept. To add a tool, add a block in `scripts/build-debs.sh`.

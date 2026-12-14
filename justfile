@@ -31,8 +31,8 @@ serve port="8000": repo
 
 # shellcheck + bash syntax check of the build script
 lint:
-    bash -n scripts/build-debs.sh
-    shellcheck scripts/build-debs.sh
+    bash -n scripts/build-debs.sh scripts/build-emacs.sh
+    shellcheck scripts/build-debs.sh scripts/build-emacs.sh
 
 # trigger the publish-apt workflow on GitHub and follow it
 publish:
@@ -43,6 +43,10 @@ publish:
 # show latest upstream version of every tracked tool
 versions:
     @for r in astral-sh/uv oven-sh/bun jesseduffield/lazygit jesseduffield/lazydocker textfuel/lazyjira casey/just mitmproxy/mitmproxy astral-sh/ruff denoland/deno j178/prek nicotine-plus/nicotine-plus; do printf '%-28s %s\n' "$r" "$(gh release view -R "$r" --json tagName -q .tagName)"; done
+
+# compile emacs in docker into ./out: `just emacs stable` (lucid release) or `just emacs trunk` (git master)
+emacs flavor="stable":
+    scripts/build-emacs.sh {{flavor}}
 
 # remove build output
 clean:

@@ -17,6 +17,7 @@ jobs:
   publish:
     name: Publish apt repo
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     permissions:
       contents: read # checkout + GITHUB_TOKEN for gh release lookups
       pages: write # deploy to GitHub Pages
@@ -56,9 +57,32 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: scripts/build-debs.sh
 
+      # Emacs is compiled from source (slow), so its debs are cached per version: other tools updating doesn't recompile it.
+      # (scripts/build-emacs.sh also supports an emacs-trunk flavor; it is intentionally not built in CI.)
+      - name: Emacs versions
+        id: emacs
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          echo "stable=$(scripts/build-emacs.sh --version stable)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache emacs-lucid
+        id: cache-stable
+        if: steps.check.outputs.changed == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: emacs-cache/stable
+          key: emacs-stable-${{ steps.emacs.outputs.stable }}-${{ hashFiles('scripts/build-emacs.sh') }}
+
+      - name: Build emacs-lucid
+        if: steps.check.outputs.changed == 'true' && steps.cache-stable.outputs.cache-hit != 'true'
+        env:
+          MAINTAINER: APT mirror <starenka0+melasuda@gmail.com>
+        run: scripts/build-emacs.sh stable emacs-cache/stable
+
       - name: Build repo
         if: steps.check.outputs.changed == 'true'
         run: |
+          cp emacs-cache/*/*.deb out/
           mkdir -p site
           reprepro -b site --confdir "$PWD/conf" includedeb stable out/*.deb
           rm -rf site/conf site/db

@@ -63,11 +63,14 @@ justt=$(latest casey/just); ruffv=$(latest astral-sh/ruff); mitmt=$(latest mitmp
 ljt=$(latest textfuel/lazyjira)
 denot=$(latest denoland/deno); prekt=$(latest j178/prek)
 nict=$(latest nicotine-plus/nicotine-plus)
+# emacs is compiled by scripts/build-emacs.sh (amd64 only, slow, cached in CI); here we only report its version
+emacsv=$(scripts/build-emacs.sh --version stable)
 
 if [[ ${1:-} == --versions ]]; then
   printf '%s\n' "uv $uvt" "bun ${buntag#bun-v}" "lazygit ${lgt#v}" "lazydocker ${ldt#v}" \
     "lazyjira ${ljt#v}" "just $justt" "ruff $ruffv" "deno ${denot#v}" "prek ${prekt#v}" \
-    "mitmproxy ${mitmt#v}" "nicotine ${nict#v}-1" | sort
+    "mitmproxy ${mitmt#v}" "nicotine ${nict#v}-1" \
+    "emacs-lucid $emacsv" | sort
   exit 0
 fi
 
