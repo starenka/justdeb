@@ -20,11 +20,8 @@ jobs:
     timeout-minutes: 180
     permissions:
       contents: read # checkout + GITHUB_TOKEN for gh release lookups
-      pages: write # deploy to GitHub Pages
-      id-token: write # OIDC token required by deploy-pages
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
+    outputs:
+      changed: ${{ steps.check.outputs.changed }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -96,6 +93,19 @@ jobs:
         with:
           path: site
 
+  # Separate job: deploy-pages in the same job as the (large) artifact upload raced the artifact becoming visible
+  # ("Found 0 artifact(s)"), and a failed deploy also skipped saving the emacs compile cache.
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: publish
+    if: needs.publish.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write # deploy to GitHub Pages
+      id-token: write # OIDC token required by deploy-pages
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
       - id: deploy
-        if: steps.check.outputs.changed == 'true'
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
