@@ -13,7 +13,7 @@ set -euo pipefail
 
 BASE_URL=https://ftp.gnu.org/gnu/emacs
 TRUNK_CONFIGURE_AC=https://raw.githubusercontent.com/emacs-mirror/emacs/master/configure.ac
-DEB_REVISION=3 # bump when packaging (not upstream) changes
+DEB_REVISION=4 # bump when packaging (not upstream) changes
 # Debian maintainer field; set MAINTAINER in the environment to override
 MAINTAINER=${MAINTAINER:-APT mirror <apt-mirror@localhost>}
 
@@ -128,6 +128,8 @@ EOF
   # their Lisp into /usr/share/emacs-lucid/site-lisp; those that just drop files into /usr/share/emacs/site-lisp
   # (festival, figlet, ...) and the snippets in /etc/emacs/site-start.d are picked up too.
   install -d "$opt/share/emacs/site-lisp"
+  # emacsen-common requires the flavor to ship these (its install script cd's into the first)
+  install -d "$root/usr/share/$name/site-lisp" "$root/etc/$name/site-start.d"
   cat > "$opt/share/emacs/site-lisp/site-start.el" <<'EOF'
 ;;; site-start.el --- Debian add-on package integration  -*- lexical-binding: t -*-
 (defconst debian-emacs-flavor 'emacs-lucid "The emacsen-common flavor this Emacs is registered as.")
