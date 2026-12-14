@@ -31,8 +31,8 @@ serve port="8000": repo
 
 # shellcheck + bash syntax check of the build script
 lint:
-    bash -n scripts/build-debs.sh scripts/build-emacs.sh
-    shellcheck scripts/build-debs.sh scripts/build-emacs.sh
+    bash -n scripts/build-debs.sh scripts/build-emacs.sh scripts/emacs-compile.sh
+    shellcheck scripts/build-debs.sh scripts/build-emacs.sh scripts/emacs-compile.sh
 
 # trigger the publish-apt workflow on GitHub and follow it
 publish:

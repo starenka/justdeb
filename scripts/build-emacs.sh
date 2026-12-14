@@ -3,14 +3,15 @@
 #   stable -> emacs-lucid  latest release tarball from ftp.gnu.org (same name as Debian's package; pin this repo to win)
 #   trunk  -> emacs-trunk  git master (GitHub mirror), versioned per ISO week so it is rebuilt weekly, not daily
 # The build runs in a debian:testing container, so the debs link against testing's libs (and only install on testing:
-# a soname transition in testing needs a DEB_REVISION bump to rebuild).
+# a soname transition in testing needs a COMPILE_REV bump in emacs-compile.sh to recompile, plus a DEB_REVISION bump).
+# Compilation lives in emacs-compile.sh (cached in CI); this script only packages the staged tree, so packaging
+# changes never recompile.
 #
 #   scripts/build-emacs.sh --version stable|trunk   print the deb version that would be built
 #   scripts/build-emacs.sh stable|trunk [OUTDIR]    build into OUTDIR (default ./out); needs docker
 set -euo pipefail
 
 BASE_URL=https://ftp.gnu.org/gnu/emacs
-TRUNK_REPO=https://github.com/emacs-mirror/emacs.git
 TRUNK_CONFIGURE_AC=https://raw.githubusercontent.com/emacs-mirror/emacs/master/configure.ac
 DEB_REVISION=2 # bump when packaging (not upstream) changes
 # Debian maintainer field; set MAINTAINER in the environment to override
@@ -39,71 +40,43 @@ deb_version() {
 
 if [[ ${1:-} == --version ]]; then deb_version "${2:-}"; exit 0; fi
 
-# ---- host side: hand over to a trixie container --------------------------------------------------------------
-if [[ -z ${IN_CONTAINER:-} ]]; then
-  flavor=${1:-}
-  debver=$(deb_version "$flavor")
-  cd "$(dirname "$0")/.."
-  out=$(realpath -m "${2:-out}")
-  mkdir -p "$out"
-  docker run --rm -e IN_CONTAINER=1 -e "FLAVOR=$flavor" -e "DEBVER=$debver" -e "MAINTAINER=$MAINTAINER" \
-    -e "HOST_UID=$(id -u)" -e "HOST_GID=$(id -g)" \
-    -v "$PWD/scripts/build-emacs.sh:/build-emacs.sh:ro" -v "$out:/out" \
-    debian:testing bash /build-emacs.sh
-  exit 0
-fi
 
-# ---- container side -------------------------------------------------------------------------------------------
-export DEBIAN_FRONTEND=noninteractive
-case $FLAVOR in
-  stable) name=emacs-lucid prio=50 ;;
-  trunk) name=emacs-trunk prio=30 ;;
+flavor=${1:-}
+debver=$(deb_version "$flavor")
+cd "$(dirname "$0")/.."
+out=$(realpath -m "${2:-out}")
+mkdir -p "$out"
+case $flavor in
+  stable)
+    name=emacs-lucid prio=50
+    desc="GNU Emacs ${debver%-*}, upstream release built from source (Lucid toolkit)"
+    provides=$'Provides: emacsen\nReplaces: emacs-common, emacs-gtk, emacs-nox' ;;
+  trunk)
+    name=emacs-trunk prio=30 provides=
+    desc= ;; # needs the commit sha, filled in below
 esac
-upstream=${DEBVER%-*}
-upstream=${upstream%%+*} # release number, or trunk's base version
 
-sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources
-apt-get update -qq
-apt-get install -y -qq --no-install-recommends build-essential curl ca-certificates gpgv xz-utils dpkg-dev texinfo \
-  git autoconf automake >/dev/null
-# build-dep of Debian's own emacs covers the long tail of -dev packages; add what newer emacs may need on top
-apt-get build-dep -y -qq emacs >/dev/null
-apt-get install -y -qq --no-install-recommends libxaw7-dev libtree-sitter-dev libsqlite3-dev \
-  "libgccjit-$(gcc -dumpversion | cut -d. -f1)-dev" >/dev/null
-
-mkdir -p /build && cd /build
-if [[ $FLAVOR == stable ]]; then
-  curl -fsSLO "$BASE_URL/emacs-$upstream.tar.xz"
-  curl -fsSLO "$BASE_URL/emacs-$upstream.tar.xz.sig"
-  curl -fsSLO https://ftp.gnu.org/gnu/gnu-keyring.gpg
-  gpgv --keyring ./gnu-keyring.gpg "emacs-$upstream.tar.xz.sig" "emacs-$upstream.tar.xz"
-  tar -xf "emacs-$upstream.tar.xz"
-  src=/build/emacs-$upstream
-  desc="GNU Emacs $upstream, upstream release built from source (Lucid toolkit)"
-  provides=$'Provides: emacsen\nReplaces: emacs-common, emacs-gtk, emacs-nox'
-else
-  git clone -q --depth 1 "$TRUNK_REPO" emacs-trunk
-  src=/build/emacs-trunk
-  sha=$(git -C "$src" rev-parse --short=12 HEAD)
-  (cd "$src" && ./autogen.sh >/dev/null 2>&1)
-  desc="GNU Emacs development snapshot (master @ $sha), built from source (Lucid toolkit)"
-  provides=
+# ---- compile (slow, docker): scripts/emacs-compile.sh in a debian:testing container -> stage.tar -------------------
+# The staged tree is cached in $STAGE_CACHE per upstream version; CI caches that dir keyed on emacs-compile.sh's hash,
+# so packaging-only changes (everything below) never recompile.
+cache=$(realpath -m "${STAGE_CACHE:-.cache/emacs/$flavor}")
+stage=$cache/stage-${debver%-*}.tar
+if [[ ! -f $stage ]]; then
+  rm -rf "$cache"; mkdir -p "$cache/work"
+  docker run --rm -e "FLAVOR=$flavor" -e "DEBVER=$debver" -e "HOST_UID=$(id -u)" -e "HOST_GID=$(id -g)" \
+    -v "$PWD/scripts/emacs-compile.sh:/emacs-compile.sh:ro" -v "$cache/work:/out" \
+    debian:testing bash /emacs-compile.sh
+  mv "$cache/work/stage.tar" "$stage"; rmdir "$cache/work"
 fi
 
-mkdir -p /build/obj && cd /build/obj
-"$src/configure" --prefix="/opt/$name" --with-x --with-x-toolkit=lucid \
-  --with-native-compilation=aot --with-tree-sitter --with-sqlite3 --with-modules --with-gnutls \
-  --without-pop --with-file-notification=inotify CFLAGS='-O2 -pipe'
-make -j"$(nproc)" >/dev/null
-root=/build/stage
-make install-strip DESTDIR="$root" >/dev/null
-
-# dpkg-shlibdeps wants a debian/control; give it a throwaway one
-mkdir -p /build/shl/debian && printf 'Source: x\n\nPackage: x\nArchitecture: any\n' > /build/shl/debian/control
-elfs=()
-while IFS= read -r f; do elfs+=("-e$f"); done < <(find "$root/opt/$name" -type f -perm -u+x -exec sh -c \
-  'for f; do head -c4 "$f" | grep -q "^.ELF" && echo "$f"; done' _ {} +)
-deps=$(cd /build/shl && dpkg-shlibdeps -O "${elfs[@]}" 2>/dev/null | sed 's/^shlibs:Depends=//')
+# ---- package (fast, no docker) ---------------------------------------------------------------------------------
+root=$(mktemp -d)
+trap 'rm -rf "$root"' EXIT
+tar -xf "$stage" -C "$root"
+deps=$(<"$root/.meta/deps")
+sha=$(<"$root/.meta/sha")
+rm -rf "$root/.meta"
+[[ -n $desc ]] || desc="GNU Emacs development snapshot (master @ $sha), built from source (Lucid toolkit)"
 
 mkdir -p "$root/DEBIAN" "$root/usr/bin"
 ln -s "/opt/$name/bin/emacs" "$root/usr/bin/$name"
@@ -111,7 +84,7 @@ ln -s "/opt/$name/bin/emacs" "$root/usr/bin/$name"
 # Desktop integration, mimicking Debian's emacs-common/emacs-gtk: systemd user unit, launchers, icons, appstream data
 # live under /usr (real files, so dpkg's icon/desktop triggers see them). Only the stable flavor ships them: trunk
 # would collide with it (and with Debian's emacs-*) on the same paths.
-if [[ $FLAVOR == stable ]]; then
+if [[ $flavor == stable ]]; then
   opt=$root/opt/$name
   install -d "$root/usr/lib/systemd/user" "$root/usr/share/applications" "$root/usr/share/metainfo"
   mv "$opt/lib/systemd/user/emacs.service" "$root/usr/lib/systemd/user/emacs.service"
@@ -153,7 +126,7 @@ EOF
 fi
 cat > "$root/DEBIAN/control" <<EOF
 Package: $name
-Version: $DEBVER
+Version: $debver
 Architecture: amd64
 Section: editors
 Priority: optional
@@ -185,6 +158,6 @@ if [ "\$1" = remove ] || [ "\$1" = deconfigure ]; then
 fi
 EOF
 chmod 755 "$root/DEBIAN/postinst" "$root/DEBIAN/prerm"
-dpkg-deb --root-owner-group -Zxz --build "$root" "/out/${name}_${DEBVER}_amd64.deb" >/dev/null
-chown "$HOST_UID:$HOST_GID" "/out/${name}_${DEBVER}_amd64.deb"
-echo "built ${name}_${DEBVER}_amd64.deb"
+chmod -R go-w "$root" # the host umask may be group-writable; the deb must not be
+dpkg-deb --root-owner-group -Zxz --build "$root" "$out/${name}_${debver}_amd64.deb" >/dev/null
+echo "built ${name}_${debver}_amd64.deb"
