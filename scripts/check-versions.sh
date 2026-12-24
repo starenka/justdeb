@@ -3,7 +3,7 @@
 # Prints "changed=true" or "changed=false" (suitable for $GITHUB_OUTPUT).
 # Any failure to read the published repo counts as changed.
 set -uo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 
 URL=${1:-https://starenka.github.io/justdeb}
 

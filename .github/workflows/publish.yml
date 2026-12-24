@@ -14,14 +14,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  publish:
-    name: Publish apt repo
+  security:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/security.yml # zizmor: ignore[self-repository] Same-commit workflow; actionlint does not yet support $/.
+
+  build:
+    name: Build packages
+    needs: security
     runs-on: ubuntu-latest
     timeout-minutes: 180
     permissions:
       contents: read # checkout + GITHUB_TOKEN for gh release lookups
     outputs:
-      changed: ${{ steps.check.outputs.changed }}
+      debs-id: ${{ steps.debs.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -40,13 +46,7 @@ jobs:
 
       - name: Install tools
         if: steps.check.outputs.changed == 'true'
-        run: sudo apt-get update && sudo apt-get install -y reprepro unzip gnupg
-
-      - name: Import GPG key
-        if: steps.check.outputs.changed == 'true'
-        env:
-          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
-        run: echo "$GPG_PRIVATE_KEY" | gpg --batch --import
+        run: sudo apt-get update && sudo apt-get install -y unzip
 
       - name: Build debs
         if: steps.check.outputs.changed == 'true'
@@ -79,9 +79,49 @@ jobs:
           MAINTAINER: APT mirror <starenka0+melasuda@gmail.com>
         run: scripts/build-emacs.sh stable out
 
-      - name: Build repo
+      - name: Upload unsigned packages
+        id: debs
         if: steps.check.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-debs
+          path: out/*.deb
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  sign:
+    name: Sign apt repo
+    needs: build
+    if: needs.build.outputs.debs-id != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: conf
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.debs-id }}
+          path: out
+          merge-multiple: true
+
+      - name: Install signing tools
+        run: sudo apt-get update && sudo apt-get install -y reprepro gnupg
+
+      - name: Build and sign repo
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+        shell: bash
         run: |
+          GNUPGHOME=$(mktemp -d)
+          export GNUPGHOME
+          trap 'rm -rf "$GNUPGHOME"' EXIT
+          printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --import
+          unset GPG_PRIVATE_KEY
           mkdir -p site
           reprepro -b site --confdir "$PWD/conf" includedeb stable out/*.deb
           rm -rf site/conf site/db
@@ -89,16 +129,13 @@ jobs:
           touch site/.nojekyll
 
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
-        if: steps.check.outputs.changed == 'true'
         with:
           path: site
 
-  # Separate job: deploy-pages in the same job as the (large) artifact upload raced the artifact becoming visible
-  # ("Found 0 artifact(s)"), and a failed deploy also skipped saving the emacs compile cache.
+  # Keep deployment separate so the Pages artifact is visible before deploy-pages runs.
   deploy:
     name: Deploy to GitHub Pages
-    needs: publish
-    if: needs.publish.outputs.changed == 'true'
+    needs: sign
     runs-on: ubuntu-latest
     permissions:
       pages: write # deploy to GitHub Pages

@@ -8,6 +8,11 @@ Latest upstream `uv`, `bun`, `lazygit`, `lazydocker`, `lazyjira`, `just`, `mitmp
 3. Settings → Pages → Source: **GitHub Actions**
 4. Run the `publish-apt` workflow.
 
+## CI security
+Pull requests and `publish-apt` run Bash syntax checks and ShellCheck on `scripts/*.sh`. [zizmor](https://docs.zizmor.sh/) checks GitHub Actions workflows offline and enforces full commit SHAs for external actions and reusable workflows. Findings appear as annotations in GitHub Actions. These read-only checks must pass before publishing starts.
+
+The build runner uploads only the `.deb` files. A separate runner downloads that run's artifact by ID and uses `GPG_PRIVATE_KEY` only in the signing step. Only the deployment job has Pages write access. The APT signature authenticates the mirror's index, not upstream releases: the binary packages rely on HTTPS, while the stable Emacs build also verifies the source signature against the GNU keyring downloaded from the same server.
+
 ## Client
 ```
 sudo mkdir -p /etc/apt/keyrings
